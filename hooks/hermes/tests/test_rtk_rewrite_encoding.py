@@ -17,7 +17,7 @@ class RewriteEncodingTests(unittest.TestCase):
         self.plugin = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.plugin)
 
-    def rewrite(self, raw, exit_code=0):
+    def rewrite(self, raw, exit_code=0, raw_stderr=b''):
         # Use a real child process emitting bytes; emulate a legacy Windows
         # preferred codec only when the adapter fails to specify its encoding.
         real_run = subprocess.run
@@ -28,7 +28,7 @@ class RewriteEncodingTests(unittest.TestCase):
             calls.append(kwargs.copy())
             kwargs.setdefault('encoding', 'cp1252')
             return real_run([sys.executable, '-c',
-                             f'import sys; sys.stdout.buffer.write({raw!r}); sys.exit({exit_code})'],
+                             f'import sys; sys.stdout.buffer.write({raw!r}); sys.stderr.buffer.write({raw_stderr!r}); sys.exit({exit_code})'],
                             **kwargs)
 
         args = {'command': 'git status', 'workdir': 'unused'}
@@ -49,6 +49,13 @@ class RewriteEncodingTests(unittest.TestCase):
         actual, _, warning = self.rewrite(b'rtk git status\xff\n')
         self.assertEqual(actual, 'git status')
         self.assertIn('rtk: hermes plugin warning:', warning)
+
+    def test_invalid_stderr_preserves_original_command(self):
+        for code in (0, 3):
+            with self.subTest(code=code):
+                actual, _, warning = self.rewrite(b'rtk git status\n', code, b'bad\xff\n')
+                self.assertEqual(actual, 'git status')
+                self.assertIn('rtk: hermes plugin warning:', warning)
 
     def test_existing_return_codes_unchanged(self):
         for code in (0, 1, 2, 3, 4):
